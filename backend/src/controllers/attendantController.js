@@ -1,8 +1,17 @@
 const { z } = require('zod');
+const { AppError } = require('../utils/errors');
 
 const callNextSchema = z.object({
   counterId: z.coerce.number().int().positive(),
 });
+
+function parsePositiveId(rawId) {
+  const id = Number(rawId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AppError(400, 'INVALID_ID', 'Identificador numérico inválido.');
+  }
+  return id;
+}
 
 function createAttendantController({ ticketService }) {
   return {
@@ -35,7 +44,7 @@ function createAttendantController({ ticketService }) {
 
     async recall(req, res, next) {
       try {
-        const ticketId = Number(req.params.id);
+        const ticketId = parsePositiveId(req.params.id);
         const ticket = await ticketService.recallTicket({
           ticketId,
           attendantId: req.user.id,
@@ -50,7 +59,7 @@ function createAttendantController({ ticketService }) {
 
     async startService(req, res, next) {
       try {
-        const ticketId = Number(req.params.id);
+        const ticketId = parsePositiveId(req.params.id);
         const ticket = await ticketService.startService({
           ticketId,
           attendantId: req.user.id,
@@ -65,7 +74,7 @@ function createAttendantController({ ticketService }) {
 
     async finishService(req, res, next) {
       try {
-        const ticketId = Number(req.params.id);
+        const ticketId = parsePositiveId(req.params.id);
         const ticket = await ticketService.finishService({
           ticketId,
           attendantId: req.user.id,
@@ -80,7 +89,7 @@ function createAttendantController({ ticketService }) {
 
     async markNoShow(req, res, next) {
       try {
-        const ticketId = Number(req.params.id);
+        const ticketId = parsePositiveId(req.params.id);
         const ticket = await ticketService.markNoShow({
           ticketId,
           attendantId: req.user.id,

@@ -1,10 +1,12 @@
 const { TICKET_STATES, TICKET_TYPES } = require('./stateMachine');
 const { runExpedienteSimulation, HISTORICAL_NO_SHOW_RATE } = require('./simulationService');
 const { AppError } = require('../utils/errors');
+const { getZonedParts } = require('../utils/time');
+const config = require('../config/env');
 
 function buildDateRange({ period = 'daily', date, month }) {
   if (period === 'monthly') {
-    const targetMonth = month || new Date().toISOString().slice(0, 7);
+    const targetMonth = month || getZonedParts(new Date(), config.schedule.timezone).monthKey;
     if (!/^\d{4}-\d{2}$/.test(targetMonth)) {
       throw new AppError(400, 'INVALID_MONTH', 'Formato de mês inválido. Use YYYY-MM.');
     }
@@ -14,7 +16,7 @@ function buildDateRange({ period = 'daily', date, month }) {
     return { startDate, endDate, label: targetMonth };
   }
 
-  const targetDate = date || new Date().toISOString().slice(0, 10);
+  const targetDate = date || getZonedParts(new Date(), config.schedule.timezone).isoDate;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
     throw new AppError(400, 'INVALID_DATE', 'Formato de data inválido. Use YYYY-MM-DD.');
   }
@@ -72,7 +74,8 @@ class ReportService {
           prev.totalServiceMs += durationMs;
           attendantMap.set(attendantKey, prev);
 
-          const hour = String(new Date(t.finished_at).getHours()).padStart(2, '0') + 'h';
+          const zonedHour = getZonedParts(new Date(t.finished_at), config.schedule.timezone).hour;
+          const hour = String(zonedHour).padStart(2, '0') + 'h';
           hourlyMap.set(hour, (hourlyMap.get(hour) || 0) + 1);
         }
       } else if (t.status === TICKET_STATES.NAO_COMPARECEU) {
