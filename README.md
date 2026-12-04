@@ -234,10 +234,7 @@ Execute os passos abaixo com o Backend, MySQL 8 e Frontend rodando:
 
 | Nome | Matrícula | Papel |
 |---|---|---|
-| Lucas Henrique Gomes da Silva | 01809284 | Desenvolvedor |
-| [Preencher nome do integrante] | [Matrícula] | Scrum Master |
-| [Preencher nome do integrante] | [Matrícula] | Documentador |
-| [Preencher nome do integrante] | [Matrícula] | Testador |
+| Lucas Henrique Gomes da Silva | 01809284 | Desenvolvedor ||
 
 ## Licença
 
