@@ -22,6 +22,9 @@ const config = {
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'nassau_tickets',
+    allowPublicKeyRetrieval: process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL
+      ? process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true'
+      : ['localhost', '127.0.0.1'].includes(process.env.DB_HOST || 'localhost'),
   },
   jwt: {
     secret: jwtSecret,
