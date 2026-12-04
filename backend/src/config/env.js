@@ -1,0 +1,31 @@
+try {
+  // Carrega .env quando dotenv estiver instalado (ambiente padrão Node/Express)
+  require('dotenv').config();
+} catch {
+  // Segue com variáveis de ambiente já definidas quando executado sem node_modules
+}
+
+const config = {
+  port: Number(process.env.PORT || 3001),
+  nodeEnv: process.env.NODE_ENV || 'development',
+  frontendOrigin: process.env.FRONTEND_ORIGIN || 'http://localhost:5173',
+  db: {
+    host: process.env.DB_HOST || 'localhost',
+    port: Number(process.env.DB_PORT || 3306),
+    user: process.env.DB_USER || 'root',
+    password: process.env.DB_PASSWORD || '',
+    database: process.env.DB_NAME || 'nassau_tickets',
+  },
+  jwt: {
+    secret: process.env.JWT_SECRET || 'nassau_tickets_dev_secret_change_in_prod',
+    expiresIn: process.env.JWT_EXPIRES_IN || '10h',
+  },
+  schedule: {
+    timezone: process.env.APP_TIMEZONE || 'America/Recife',
+    startHour: Number(process.env.OPERATING_HOUR_START ?? 7),
+    endHour: Number(process.env.OPERATING_HOUR_END ?? 17),
+    enforceOperatingHours: process.env.ENFORCE_OPERATING_HOURS !== 'false',
+  },
+};
+
+module.exports = config;
