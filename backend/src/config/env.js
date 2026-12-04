@@ -5,9 +5,16 @@ try {
   // Segue com variáveis de ambiente já definidas quando executado sem node_modules
 }
 
+const nodeEnv = process.env.NODE_ENV || 'development';
+const jwtSecret = process.env.JWT_SECRET || (nodeEnv === 'production' ? '' : 'nassau_tickets_dev_secret_change_in_prod');
+
+if (nodeEnv === 'production' && (!jwtSecret || jwtSecret.length < 32)) {
+  throw new Error('[env] Em produção, defina JWT_SECRET com pelo menos 32 caracteres no ambiente.');
+}
+
 const config = {
   port: Number(process.env.PORT || 3001),
-  nodeEnv: process.env.NODE_ENV || 'development',
+  nodeEnv,
   frontendOrigin: process.env.FRONTEND_ORIGIN || 'http://localhost:5173',
   db: {
     host: process.env.DB_HOST || 'localhost',
@@ -17,7 +24,7 @@ const config = {
     database: process.env.DB_NAME || 'nassau_tickets',
   },
   jwt: {
-    secret: process.env.JWT_SECRET || 'nassau_tickets_dev_secret_change_in_prod',
+    secret: jwtSecret,
     expiresIn: process.env.JWT_EXPIRES_IN || '10h',
   },
   schedule: {

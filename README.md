@@ -29,7 +29,7 @@ nassauTickets/
 │   │   ├── services/        # Regras de fila, máquina de estados, simulação e relatórios
 │   │   ├── utils/           # Fuso horário, expediente 07h-17h e erros
 │   │   └── websocket/       # Hub WebSocket em tempo real (/ws)
-│   └── tests/               # Testes unitários, concorrência e integração
+│   └── tests/               # Testes unitários, concorrência e integração HTTP/WS
 ├── docs/
 │   ├── branding/            # Identidade visual e acessibilidade
 │   ├── mer/                 # Modelo Entidade-Relacionamento
@@ -38,12 +38,13 @@ nassauTickets/
 │   └── requirements/        # Requisitos, regras de negócio e divergências
 ├── frontend/
 │   └── src/
-│       ├── components/      # Navbar, TicketBadge, ReceiptModal, StatusBanner
+│       ├── components/      # Navbar, ProtectedRoute, TicketBadge, ReceiptModal, StatusBanner
 │       ├── contexts/        # AuthContext (JWT)
 │       ├── hooks/           # useWebSocket com reconexão automática
 │       ├── pages/           # Home, Totem, Painel, Login, Atendimento, Gestão
 │       ├── services/        # Cliente REST com timeout e tratamento de falhas
 │       ├── styles/          # CSS responsivo e @media print
+│       ├── test/            # Testes Vitest + Testing Library
 │       └── utils/           # Síntese de voz Web Speech API e formatadores
 ├── .gitignore
 ├── LICENSE
@@ -64,7 +65,8 @@ nassauTickets/
    node -v
    npm -v
    ```
-   A versão do Node deve iniciar com `v22.`.
+   A versão do Node deve ser `v22.` ou superior (`>=22.0.0`).
+   > **Nota sobre PowerShell no Windows:** caso a política de execução bloqueie `npm` (`npm.ps1`), utilize `npm.cmd` no lugar de `npm` (ex.: `npm.cmd install`, `npm.cmd run dev`, `npm.cmd test`).
 
 ### 2. Instalar e Iniciar o MySQL 8.0
 1. Baixe o **MySQL Installer for Windows** (versão 8.0) em [dev.mysql.com/downloads/installer](https://dev.mysql.com/downloads/installer/) (ou instale via `winget install Oracle.MySQL`).
@@ -111,10 +113,12 @@ nassauTickets/
    CREATE DATABASE IF NOT EXISTS nassau_tickets CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
    ```
    *(O script `db:migrate` também executa `CREATE DATABASE IF NOT EXISTS nassau_tickets` automaticamente.)*
-4. Instale as dependências, crie as tabelas e popule os dados iniciais:
+4. Instale as dependências, crie as tabelas e popule os dados iniciais definindo as senhas iniciais no ambiente (mínimo 8 caracteres):
    ```powershell
    npm install
    npm run db:migrate
+   $env:SEED_MANAGER_PASSWORD="DEFINA_SENHA_FORTE_GESTOR"
+   $env:SEED_ATTENDANT_PASSWORD="DEFINA_SENHA_FORTE_ATENDENTE"
    npm run db:seed
    ```
 
@@ -147,41 +151,44 @@ Abra `http://localhost:5173` no navegador.
 
 ## Credenciais Iniciais e Segurança
 
-O comando `npm run db:seed` cria os usuários iniciais abaixo (com senhas armazenadas via hash `bcryptjs`):
+O script `npm run db:seed` cria os usuários iniciais abaixo (com senhas armazenadas via hash `bcryptjs`) **exigindo** a definição prévia das variáveis de ambiente `SEED_MANAGER_PASSWORD` e `SEED_ATTENDANT_PASSWORD` (mínimo 8 caracteres), sem senhas padrão expostas no código:
 
-| Perfil | Usuário | Senha Inicial | Permissões |
+| Perfil | Usuário | Origem da Senha | Permissões |
 |---|---|---|---|
-| Gestor Único | `gestor` | `[DEFINIDA_VIA_ENV]` | Atendimento + Usuários + Guichês + Relatórios + Auditoria |
-| Atendente 01 | `atendente1` | `[DEFINIDA_VIA_ENV]` | Chamada e atendimento de senhas nos guichês |
-| Atendente 02 | `atendente2` | `[DEFINIDA_VIA_ENV]` | Chamada e atendimento de senhas nos guichês |
+| Gestor Único | `gestor` | Variável `SEED_MANAGER_PASSWORD` | Atendimento + Usuários + Guichês + Relatórios + Auditoria |
+| Atendente 01 | `atendente1` | Variável `SEED_ATTENDANT_PASSWORD` | Chamada e atendimento de senhas nos guichês |
+| Atendente 02 | `atendente2` | Variável `SEED_ATTENDANT_PASSWORD` | Chamada e atendimento de senhas nos guichês |
 
-### Como Alterar as Credenciais com Segurança
-1. **Antes de rodar o `npm run db:seed`:** defina senhas próprias no terminal antes do comando:
+### Boas Práticas e Substituição de Credenciais
+1. **Antes de rodar `npm run db:seed`:** defina senhas próprias e fortes no PowerShell (ou temporariamente em `backend/.env` sem versionar):
    ```powershell
-   $env:SEED_MANAGER_PASSWORD="NovaSenhaForteGestor#2026"
-   $env:SEED_ATTENDANT_PASSWORD="NovaSenhaForteAtendente#2026"
+   $env:SEED_MANAGER_PASSWORD="DEFINA_SENHA_FORTE_GESTOR"
+   $env:SEED_ATTENDANT_PASSWORD="DEFINA_SENHA_FORTE_ATENDENTE"
    npm run db:seed
    ```
-2. **Após o banco já estar populado:**
-   - Autentique-se como `gestor` e envie uma requisição `PATCH /api/admin/users/:id` com `{ "password": "NovaSenhaComMinimo8Caracteres" }` (ou desative o usuário padrão e crie novos usuários em **Gestão → Usuários**).
-   - Nunca utilize o `JWT_SECRET` padrão de exemplo em produção ou apresentações públicas; gere uma chave aleatória forte no PowerShell com:
+2. **Caso um banco já tenha sido populado com credenciais antigas:**
+   - Autentique-se como `gestor`, acesse **Gestão → Usuários → Editar** e redefina as senhas de todos os usuários (ou envie `PATCH /api/admin/users/:id` com `{ "password": "NovaSenhaForteMin8Chars" }`).
+   - Em `NODE_ENV=production`, o backend exige `JWT_SECRET` configurado com no mínimo 32 caracteres. Gere uma chave aleatória forte no PowerShell com:
      ```powershell
      node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
      ```
+   - Os arquivos `.env` são ignorados pelo `.gitignore` e nunca devem ser enviados ao GitHub.
 
 ---
 
 ## Como Executar os Testes Automatizados
 
-### Backend (suíte unitária, concorrência e regras de negócio)
+### Backend (suíte unitária, concorrência e integração HTTP/WS)
 ```powershell
 cd C:\caminho\para\nassauTickets\backend
 npm test
 ```
 
-### Build de Produção do Frontend
+### Frontend (Vitest + Testing Library, ESLint e Build)
 ```powershell
 cd C:\caminho\para\nassauTickets\frontend
+npm test
+npm run lint
 npm run build
 ```
 
@@ -203,7 +210,7 @@ Execute os passos abaixo com o Backend, MySQL 8 e Frontend rodando:
    - Confira a numeração no padrão `YYMMDD-PPSQ` (ex.: `261204-SP001`, `261204-SP002`), o horário, a fila na frente e teste **"Imprimir comprovante"**.
    - Confira no MySQL (`SELECT code, status FROM tickets;`) que as senhas foram gravadas com `AGUARDANDO` e sem dados pessoais (LGPD).
 4. **Prioridade, Alternância e Fluxo Completo do Atendente (Aba 3):**
-   - Acesse `http://localhost:5173/login` e entre com `atendente1` / `[DEFINIDA_VIA_ENV]`.
+   - Acesse `http://localhost:5173/login` e entre com `atendente1` e a senha configurada em `SEED_ATTENDANT_PASSWORD`.
    - Selecione **Guichê 1** e clique em **"Chamar próxima senha"**: deve chamar `SP001` e o Painel (Aba 1) deve atualizar instantaneamente e anunciar em áudio.
    - Clique em **"Iniciar atendimento"**, observe o cronômetro e clique em **"Finalizar atendimento"**.
    - Clique novamente em **"Chamar próxima senha"**: pela regra `[SP] → [SE|SG]`, deve chamar **`SE001`** (mesmo havendo `SP002` na fila!). Conclua o atendimento.
@@ -217,7 +224,7 @@ Execute os passos abaixo com o Backend, MySQL 8 e Frontend rodando:
    - Em uma janela normal entre com `atendente1` (Guichê 1) e em uma janela anônima entre com `atendente2` (Guichê 2).
    - Clique em **"Chamar próxima senha"** nas duas janelas quase ao mesmo tempo: cada guichê deve receber uma senha distinta, sem duplicidade.
 7. **Gestão Administrativa e Relatórios:**
-   - Entre como `gestor` / `[DEFINIDA_VIA_ENV]` e acesse **Gestão** (`/gestor`).
+   - Entre como `gestor` e a senha configurada em `SEED_MANAGER_PASSWORD`, depois acesse **Gestão** (`/gestor`).
    - Em **Relatórios**, confira o resumo diário, os totais por tipo, o **Relatório Detalhado** (verificando que `SG001` marcada como `NÃO_COMPARECEU` possui **Atendimento** e **Guichê** em branco) e a **Auditoria de Chamadas** (horários da 1ª chamada, 2ª chamada, início e fim).
    - Teste o cadastro de um novo atendente, a tentativa bloqueada de criar um segundo gestor ativo, a adição de um guichê e a simulação estatística (`Simular expediente`).
 8. **Resiliência (Falha de Conexão):**
@@ -235,9 +242,6 @@ Execute os passos abaixo com o Backend, MySQL 8 e Frontend rodando:
 | Nome | Matrícula | Papel |
 |---|---|---|
 | Lucas Henrique Gomes da Silva | 01809284 | Desenvolvedor |
-| [Preencher nome do integrante] | [Matrícula] | Scrum Master |
-| [Preencher nome do integrante] | [Matrícula] | Documentador |
-| [Preencher nome do integrante] | [Matrícula] | Testador |
 
 ## Licença
 
