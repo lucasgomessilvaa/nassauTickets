@@ -234,8 +234,8 @@ Execute os passos abaixo com o Backend, MySQL 8 e Frontend rodando:
 
 | Nome | Matrícula | Papel |
 |---|---|---|
-| Lucas Henrique Gomes da Silva | 01809284 | Desenvolvedor ||
+| Lucas Henrique Gomes da Silva | 01809284 | Desenvolvedor |
 
 ## Licença
 
-Este projeto está licenciado sob a [Licença MIT](LICENSE).
+Este projeto está licenciado sob a Licença MIT.
