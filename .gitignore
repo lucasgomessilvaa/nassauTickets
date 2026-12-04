@@ -6,8 +6,8 @@ pnpm-lock.yaml
 
 # Variáveis de ambiente
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Builds e artefatos
 dist/
