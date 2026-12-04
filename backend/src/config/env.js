@@ -1,5 +1,9 @@
-const dotenv = require('dotenv');
-dotenv.config();
+try {
+  // Carrega .env quando dotenv estiver instalado (ambiente padrão Node/Express)
+  require('dotenv').config();
+} catch {
+  // Segue com variáveis de ambiente já definidas quando executado sem node_modules
+}
 
 const config = {
   port: Number(process.env.PORT || 3001),
