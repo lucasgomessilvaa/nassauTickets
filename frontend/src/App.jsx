@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useCallback, useRef } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { AuthProvider } from './contexts/AuthContext';
 import { useWebSocket } from './hooks/useWebSocket';
 import { Navbar } from './components/Navbar';
+import { ProtectedRoute } from './components/ProtectedRoute';
 import { HomePage } from './pages/HomePage';
 import { TotemPage } from './pages/TotemPage';
 import { PanelPage } from './pages/PanelPage';
@@ -10,23 +11,23 @@ import { LoginPage } from './pages/LoginPage';
 import { AttendantPage } from './pages/AttendantPage';
 import { AdminPage } from './pages/AdminPage';
 
-function ProtectedRoute({ children, requireManager = false }) {
-  const { user, loading } = useAuth();
-  if (loading) {
-    return <div className="card">Verificando sessão...</div>;
-  }
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
-  if (requireManager && user.role !== 'MANAGER') {
-    return <Navigate to="/atendente" replace />;
-  }
-  return children;
-}
-
 function AppShell() {
-  const [lastWsMessage, setLastWsMessage] = useState(null);
-  const wsStatus = useWebSocket((msg) => setLastWsMessage(msg));
+  const listenersRef = useRef(new Set());
+
+  const handleWsMessage = useCallback((message) => {
+    for (const listener of listenersRef.current) {
+      listener(message);
+    }
+  }, []);
+
+  const subscribeWs = useCallback((listener) => {
+    listenersRef.current.add(listener);
+    return () => {
+      listenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const wsStatus = useWebSocket(handleWsMessage);
 
   return (
     <div className="app-shell">
@@ -35,20 +36,23 @@ function AppShell() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/totem" element={<TotemPage />} />
-          <Route path="/painel" element={<PanelPage lastWsMessage={lastWsMessage} wsStatus={wsStatus} />} />
+          <Route
+            path="/painel"
+            element={<PanelPage subscribeWs={subscribeWs} wsStatus={wsStatus} />}
+          />
           <Route path="/login" element={<LoginPage />} />
           <Route
             path="/atendente"
             element={
-              <ProtectedRoute>
-                <AttendantPage lastWsMessage={lastWsMessage} />
+              <ProtectedRoute allowedRoles={['ATTENDANT', 'MANAGER']}>
+                <AttendantPage subscribeWs={subscribeWs} />
               </ProtectedRoute>
             }
           />
           <Route
             path="/gestor"
             element={
-              <ProtectedRoute requireManager>
+              <ProtectedRoute allowedRoles={['MANAGER']}>
                 <AdminPage />
               </ProtectedRoute>
             }
@@ -62,11 +66,11 @@ function AppShell() {
 
 export function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <BrowserRouter>
+      <AuthProvider>
         <AppShell />
-      </BrowserRouter>
-    </AuthProvider>
+      </AuthProvider>
+    </BrowserRouter>
   );
 }
 

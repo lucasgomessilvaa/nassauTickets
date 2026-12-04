@@ -67,3 +67,16 @@ export function formatDurationSeconds(seconds) {
   const secs = String(safe % 60).padStart(2, '0');
   return `${mins}:${secs}`;
 }
+
+export function getLocalIsoDate(date = new Date(), timeZone = 'America/Recife') {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+export function getLocalMonthKey(date = new Date(), timeZone = 'America/Recife') {
+  return getLocalIsoDate(date, timeZone).slice(0, 7);
+}

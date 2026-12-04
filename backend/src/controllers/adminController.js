@@ -1,4 +1,5 @@
 const { z } = require('zod');
+const { parsePositiveId } = require('../utils/errors');
 
 const loginSchema = z.object({
   username: z.string().trim().min(2),
@@ -70,7 +71,7 @@ function createAdminController({ authService, repository, reportService, ticketS
 
     async updateUser(req, res, next) {
       try {
-        const id = Number(req.params.id);
+        const id = parsePositiveId(req.params.id);
         const data = updateUserSchema.parse(req.body);
         const user = await authService.updateUser({
           id,
@@ -114,7 +115,7 @@ function createAdminController({ authService, repository, reportService, ticketS
 
     async updateCounter(req, res, next) {
       try {
-        const id = Number(req.params.id);
+        const id = parsePositiveId(req.params.id);
         const data = updateCounterSchema.parse(req.body);
         const counter = await repository.updateCounter(id, data);
         await repository.createAuditLog({

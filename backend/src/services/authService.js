@@ -81,6 +81,23 @@ class AuthService {
   }
 
   async updateUser({ id, name, active, role, password, actorUser, ipAddress = null }) {
+    if (actorUser && actorUser.id === id) {
+      if (active === false) {
+        throw new AppError(
+          409,
+          'CANNOT_DEACTIVATE_SELF',
+          'O gestor ativo não pode desativar o próprio usuário.'
+        );
+      }
+      if (role !== undefined && role !== 'MANAGER') {
+        throw new AppError(
+          409,
+          'CANNOT_DEMOTE_SELF',
+          'O gestor ativo não pode rebaixar o próprio perfil.'
+        );
+      }
+    }
+
     let passwordHash;
     if (password !== undefined) {
       if (password.length < 8) {

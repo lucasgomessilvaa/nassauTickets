@@ -7,17 +7,25 @@ class WebSocketHub {
 
   attach(server) {
     this.wss = new WebSocketServer({ server, path: '/ws' });
+    this.wss.on('error', (err) => {
+      console.error('[wsHub] Erro no servidor WebSocket:', err.message);
+    });
     this.wss.on('connection', (socket) => {
       socket.isAlive = true;
+      socket.on('error', () => {
+        // Ignora falhas de socket em desconexões abruptas
+      });
       socket.on('pong', () => {
         socket.isAlive = true;
       });
-      socket.send(
-        JSON.stringify({
-          event: 'connected',
-          payload: { timestamp: new Date().toISOString() },
-        })
-      );
+      if (socket.readyState === 1) {
+        socket.send(
+          JSON.stringify({
+            event: 'connected',
+            payload: { timestamp: new Date().toISOString() },
+          })
+        );
+      }
     });
 
     const interval = setInterval(() => {

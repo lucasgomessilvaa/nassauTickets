@@ -1,24 +1,32 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { LogIn } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { StatusBanner } from '../components/StatusBanner';
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { user, login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  if (user) {
+    const target = user.role === 'MANAGER' ? '/gestor' : '/atendente';
+    return <Navigate to={target} replace />;
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
     setSubmitting(true);
     setError('');
     try {
-      const user = await login(username, password);
-      navigate(user.role === 'MANAGER' ? '/atendente' : '/atendente');
+      const loggedUser = await login(username, password);
+      const fromPath = location.state?.from?.pathname;
+      const defaultPath = loggedUser.role === 'MANAGER' ? '/gestor' : '/atendente';
+      navigate(fromPath || defaultPath, { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {

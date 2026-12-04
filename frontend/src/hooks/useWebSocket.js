@@ -11,7 +11,10 @@ function resolveWsUrl() {
 export function useWebSocket(onMessage) {
   const [status, setStatus] = useState('connecting');
   const handlerRef = useRef(onMessage);
-  handlerRef.current = onMessage;
+
+  useEffect(() => {
+    handlerRef.current = onMessage;
+  }, [onMessage]);
 
   useEffect(() => {
     let ws = null;

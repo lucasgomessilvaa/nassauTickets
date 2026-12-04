@@ -1,28 +1,28 @@
 const { TICKET_STATES, TICKET_TYPES } = require('./stateMachine');
 const { runExpedienteSimulation, HISTORICAL_NO_SHOW_RATE } = require('./simulationService');
 const { AppError } = require('../utils/errors');
-const { getZonedParts } = require('../utils/time');
+const { getZonedParts, zonedMidnightToUtc } = require('../utils/time');
 const config = require('../config/env');
 
-function buildDateRange({ period = 'daily', date, month }) {
+function buildDateRange({ period = 'daily', date, month, timeZone = config.schedule.timezone }) {
   if (period === 'monthly') {
-    const targetMonth = month || getZonedParts(new Date(), config.schedule.timezone).monthKey;
+    const targetMonth = month || getZonedParts(new Date(), timeZone).monthKey;
     if (!/^\d{4}-\d{2}$/.test(targetMonth)) {
       throw new AppError(400, 'INVALID_MONTH', 'Formato de mês inválido. Use YYYY-MM.');
     }
     const [year, m] = targetMonth.split('-').map(Number);
-    const startDate = new Date(Date.UTC(year, m - 1, 1, 3, 0, 0));
-    const endDate = new Date(Date.UTC(year, m, 1, 3, 0, 0));
+    const startDate = zonedMidnightToUtc(year, m, 1, timeZone);
+    const endDate = zonedMidnightToUtc(year, m + 1, 1, timeZone);
     return { startDate, endDate, label: targetMonth };
   }
 
-  const targetDate = date || getZonedParts(new Date(), config.schedule.timezone).isoDate;
+  const targetDate = date || getZonedParts(new Date(), timeZone).isoDate;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
     throw new AppError(400, 'INVALID_DATE', 'Formato de data inválido. Use YYYY-MM-DD.');
   }
   const [year, m, d] = targetDate.split('-').map(Number);
-  const startDate = new Date(Date.UTC(year, m - 1, d, 3, 0, 0));
-  const endDate = new Date(Date.UTC(year, m - 1, d + 1, 3, 0, 0));
+  const startDate = zonedMidnightToUtc(year, m, d, timeZone);
+  const endDate = zonedMidnightToUtc(year, m, d + 1, timeZone);
   return { startDate, endDate, label: targetDate };
 }
 

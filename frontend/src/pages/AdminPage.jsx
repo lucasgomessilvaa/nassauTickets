@@ -1,10 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Lock, PlayCircle, Plus, Users, MonitorSmartphone, FileSearch } from 'lucide-react';
+import {
+  BarChart3,
+  Download,
+  Edit3,
+  FileSearch,
+  Lock,
+  MonitorSmartphone,
+  PlayCircle,
+  Plus,
+  Users,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { apiRequest } from '../services/api';
 import { StatusBanner } from '../components/StatusBanner';
 import { TicketBadge } from '../components/TicketBadge';
-import { STATUS_LABELS, formatDateTime } from '../utils/formatters';
+import {
+  STATUS_LABELS,
+  formatDateTime,
+  getLocalIsoDate,
+  getLocalMonthKey,
+} from '../utils/formatters';
 
 export function AdminPage() {
   const { token } = useAuth();
@@ -13,23 +28,28 @@ export function AdminPage() {
 
   // Relatórios
   const [period, setPeriod] = useState('daily');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [date, setDate] = useState(() => getLocalIsoDate());
+  const [month, setMonth] = useState(() => getLocalMonthKey());
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [reportSubTab, setReportSubTab] = useState('summary');
   const [report, setReport] = useState(null);
+  const [simulationCount, setSimulationCount] = useState(250);
   const [simulation, setSimulation] = useState(null);
 
   // Usuários
   const [users, setUsers] = useState([]);
   const [newUser, setNewUser] = useState({ name: '', username: '', password: '', role: 'ATTENDANT' });
+  const [editingUser, setEditingUser] = useState(null);
 
   // Guichês
   const [counters, setCounters] = useState([]);
   const [newCounterNumber, setNewCounterNumber] = useState('');
+  const [newCounterName, setNewCounterName] = useState('');
+  const [editingCounter, setEditingCounter] = useState(null);
 
   // Auditoria do sistema
   const [auditLogs, setAuditLogs] = useState([]);
+  const [auditPeriod, setAuditPeriod] = useState('all');
 
   const fetchReport = useCallback(async () => {
     try {
@@ -65,18 +85,34 @@ export function AdminPage() {
 
   const fetchAuditLogs = useCallback(async () => {
     try {
-      const data = await apiRequest('/admin/audit-logs?limit=100', { token });
+      const params = new URLSearchParams({ limit: '100' });
+      if (auditPeriod === 'daily') {
+        params.set('period', 'daily');
+        params.set('date', date);
+      } else if (auditPeriod === 'monthly') {
+        params.set('period', 'monthly');
+        params.set('month', month);
+      }
+      const data = await apiRequest(`/admin/audit-logs?${params.toString()}`, { token });
       setAuditLogs(data.logs || []);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     }
-  }, [token]);
+  }, [token, auditPeriod, date, month]);
 
   useEffect(() => {
-    if (tab === 'reports') fetchReport();
-    if (tab === 'users') fetchUsers();
-    if (tab === 'counters') fetchCounters();
-    if (tab === 'audit') fetchAuditLogs();
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return undefined;
+      if (tab === 'reports') return fetchReport();
+      if (tab === 'users') return fetchUsers();
+      if (tab === 'counters') return fetchCounters();
+      if (tab === 'audit') return fetchAuditLogs();
+      return undefined;
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [tab, fetchReport, fetchUsers, fetchCounters, fetchAuditLogs]);
 
   async function handleCreateUser(e) {
@@ -93,6 +129,7 @@ export function AdminPage() {
   }
 
   async function handleToggleUser(u) {
+    setFeedback({ type: '', message: '' });
     try {
       await apiRequest(`/admin/users/${u.id}`, {
         method: 'PATCH',
@@ -105,16 +142,44 @@ export function AdminPage() {
     }
   }
 
+  async function handleSaveEditUser(e) {
+    e.preventDefault();
+    if (!editingUser) return;
+    setFeedback({ type: '', message: '' });
+    try {
+      const payload = {
+        name: editingUser.name,
+        role: editingUser.role,
+      };
+      if (editingUser.password && editingUser.password.trim().length > 0) {
+        payload.password = editingUser.password;
+      }
+      await apiRequest(`/admin/users/${editingUser.id}`, {
+        method: 'PATCH',
+        token,
+        body: payload,
+      });
+      setEditingUser(null);
+      setFeedback({ type: 'success', message: 'Usuário atualizado com sucesso.' });
+      await fetchUsers();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    }
+  }
+
   async function handleCreateCounter(e) {
     e.preventDefault();
     setFeedback({ type: '', message: '' });
     try {
+      const body = { number: Number(newCounterNumber) };
+      if (newCounterName.trim()) body.name = newCounterName.trim();
       await apiRequest('/admin/counters', {
         method: 'POST',
         token,
-        body: { number: Number(newCounterNumber) },
+        body,
       });
       setNewCounterNumber('');
+      setNewCounterName('');
       setFeedback({ type: 'success', message: 'Guichê adicionado com sucesso.' });
       await fetchCounters();
     } catch (err) {
@@ -122,7 +187,26 @@ export function AdminPage() {
     }
   }
 
+  async function handleSaveEditCounter(e) {
+    e.preventDefault();
+    if (!editingCounter) return;
+    setFeedback({ type: '', message: '' });
+    try {
+      await apiRequest(`/admin/counters/${editingCounter.id}`, {
+        method: 'PATCH',
+        token,
+        body: { name: editingCounter.name },
+      });
+      setEditingCounter(null);
+      setFeedback({ type: 'success', message: 'Guichê atualizado com sucesso.' });
+      await fetchCounters();
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message });
+    }
+  }
+
   async function handleToggleCounter(c) {
+    setFeedback({ type: '', message: '' });
     try {
       await apiRequest(`/admin/counters/${c.id}`, {
         method: 'PATCH',
@@ -136,16 +220,44 @@ export function AdminPage() {
   }
 
   async function handleRunSimulation() {
+    setFeedback({ type: '', message: '' });
     try {
       const data = await apiRequest('/admin/simulate', {
         method: 'POST',
         token,
-        body: { totalTickets: 250 },
+        body: { totalTickets: Number(simulationCount) || 250 },
       });
       setSimulation(data);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     }
+  }
+
+  function handleExportCsv() {
+    if (!report?.detailed?.length) return;
+    const headers = ['Senha', 'Tipo', 'Situacao', 'Emissao', 'Atendimento', 'Finalizacao', 'Guiche'];
+    const escapeCell = (val) => `"${String(val ?? '').replaceAll('"', '""')}"`;
+    const rows = report.detailed.map((item) =>
+      [
+        item.code,
+        item.type,
+        STATUS_LABELS[item.status] || item.status,
+        formatDateTime(item.issuedAt),
+        item.attendedAt ? formatDateTime(item.attendedAt) : '',
+        item.finishedAt ? formatDateTime(item.finishedAt) : '',
+        item.counterName || '',
+      ]
+        .map(escapeCell)
+        .join(';')
+    );
+    const csv = [headers.join(';'), ...rows].join('\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `nassauTickets-${report.period}-${report.label}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   async function handleCloseEndOfDay() {
@@ -222,6 +334,19 @@ export function AdminPage() {
                 </select>
               </div>
 
+              <div className="form-field" style={{ marginBottom: 0 }}>
+                <label htmlFor="sim-count">Qtd. simulação</label>
+                <input
+                  id="sim-count"
+                  type="number"
+                  min={10}
+                  max={2000}
+                  style={{ width: 110 }}
+                  value={simulationCount}
+                  onChange={(e) => setSimulationCount(e.target.value)}
+                />
+              </div>
+
               <button type="button" className="btn btn-primary" onClick={fetchReport}>
                 Gerar relatório
               </button>
@@ -231,6 +356,11 @@ export function AdminPage() {
               <button type="button" className="btn btn-warn" onClick={handleCloseEndOfDay}>
                 <Lock size={16} /> Encerrar fila (17h)
               </button>
+              {report?.detailed?.length > 0 && (
+                <button type="button" className="btn btn-outline" onClick={handleExportCsv}>
+                  <Download size={16} /> Exportar CSV
+                </button>
+              )}
             </div>
           </section>
 
@@ -239,13 +369,48 @@ export function AdminPage() {
               <h2 style={{ marginTop: 0, fontSize: '1rem', color: 'var(--navy)' }}>
                 Simulação Estatística de Referência ({simulation.totalTickets} senhas · Regra 5% + TM)
               </h2>
-              <p style={{ margin: '0 0 0.5rem', fontSize: '0.92rem' }}>
+              <p style={{ margin: '0 0 0.75rem', fontSize: '0.92rem' }}>
                 Atendidas: <strong>{simulation.attended}</strong> · Não compareceram: <strong>{simulation.noShow}</strong> ({simulation.noShowPercent}%) · TM geral simulado: <strong>{simulation.overallAvgMinutes} min</strong>
               </p>
-              <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', fontSize: '0.88rem' }}>
-                <span><strong>SP:</strong> {simulation.byType.SP.avgMinutes} min (ref. 15±5)</span>
-                <span><strong>SG:</strong> {simulation.byType.SG.avgMinutes} min (ref. 5±3)</span>
-                <span><strong>SE:</strong> {simulation.byType.SE.avgMinutes} min (ref. 95% 1m / 5% 5m)</span>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Tipo</th>
+                      <th>Emitidas</th>
+                      <th>Atendidas</th>
+                      <th>Não Compareceram</th>
+                      <th>TM Simulado</th>
+                      <th>TM Referência</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><TicketBadge type="SP" /></td>
+                      <td>{simulation.byType.SP.emitted}</td>
+                      <td>{simulation.byType.SP.attended}</td>
+                      <td>{simulation.byType.SP.noShow}</td>
+                      <td>{simulation.byType.SP.avgMinutes} min</td>
+                      <td>15 ± 5 min</td>
+                    </tr>
+                    <tr>
+                      <td><TicketBadge type="SG" /></td>
+                      <td>{simulation.byType.SG.emitted}</td>
+                      <td>{simulation.byType.SG.attended}</td>
+                      <td>{simulation.byType.SG.noShow}</td>
+                      <td>{simulation.byType.SG.avgMinutes} min</td>
+                      <td>5 ± 3 min</td>
+                    </tr>
+                    <tr>
+                      <td><TicketBadge type="SE" /></td>
+                      <td>{simulation.byType.SE.emitted}</td>
+                      <td>{simulation.byType.SE.attended}</td>
+                      <td>{simulation.byType.SE.noShow}</td>
+                      <td>{simulation.byType.SE.avgMinutes} min</td>
+                      <td>95% 1 min / 5% 5 min</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </section>
           )}
@@ -256,15 +421,24 @@ export function AdminPage() {
                 <div className="card">
                   <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Senhas emitidas</div>
                   <div className="mono" style={{ fontSize: '2rem', fontWeight: 800, color: 'var(--navy)' }}>{summary.totalEmitted}</div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    Descartadas (17h): {summary.totalDiscarded}
+                  </div>
                 </div>
                 <div className="card">
                   <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Senhas atendidas ({summary.attendanceRate}%)</div>
                   <div className="mono" style={{ fontSize: '2rem', fontWeight: 800, color: 'var(--sg)' }}>{summary.totalAttended}</div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    Espera média: {summary.avgWaitMinutes ?? 0} min
+                  </div>
                 </div>
                 <div className="card">
                   <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>TM Geral / Não compareceram</div>
                   <div className="mono" style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--navy)' }}>
                     {summary.avgServiceMinutes} min · {summary.totalNoShow} ({summary.noShowRate}%)
+                  </div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    Referência histórica de ausências: {summary.historicalNoShowBenchmarkPercent ?? 5}%
                   </div>
                 </div>
               </div>
@@ -301,6 +475,19 @@ export function AdminPage() {
                           </div>
                         );
                       })}
+
+                      {summary.hourlyDistribution?.length > 0 && (
+                        <div style={{ marginTop: '1.25rem' }}>
+                          <h3 style={{ margin: '0 0 0.5rem', fontSize: '1rem' }}>Atendimentos concluídos por hora</h3>
+                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            {summary.hourlyDistribution.map((h) => (
+                              <span key={h.hour} className="badge" style={{ background: 'var(--surface-alt)', color: 'var(--navy)' }}>
+                                {h.hour}: {h.count}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -443,7 +630,7 @@ export function AdminPage() {
                     <th>Login</th>
                     <th>Perfil</th>
                     <th>Situação</th>
-                    <th>Ação</th>
+                    <th>Ações</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -453,7 +640,14 @@ export function AdminPage() {
                       <td className="mono">{u.username}</td>
                       <td>{u.role === 'MANAGER' ? 'Gestor' : 'Atendente'}</td>
                       <td>{u.active ? 'Ativo' : 'Inativo'}</td>
-                      <td>
+                      <td style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => setEditingUser({ id: u.id, name: u.name, role: u.role, password: '' })}
+                        >
+                          <Edit3 size={14} /> Editar
+                        </button>
                         <button type="button" className="btn btn-outline" onClick={() => handleToggleUser(u)}>
                           {u.active ? 'Desativar' : 'Ativar'}
                         </button>
@@ -463,6 +657,47 @@ export function AdminPage() {
                 </tbody>
               </table>
             </div>
+
+            {editingUser && (
+              <form onSubmit={handleSaveEditUser} style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
+                <h3 style={{ marginTop: 0, fontSize: '1rem' }}>Editar usuário #{editingUser.id}</h3>
+                <div className="form-field">
+                  <label htmlFor="edit-u-name">Nome completo</label>
+                  <input
+                    id="edit-u-name"
+                    required
+                    value={editingUser.name}
+                    onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value })}
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="edit-u-role">Perfil</label>
+                  <select
+                    id="edit-u-role"
+                    value={editingUser.role}
+                    onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}
+                  >
+                    <option value="ATTENDANT">Atendente</option>
+                    <option value="MANAGER">Gestor</option>
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label htmlFor="edit-u-pass">Nova senha (opcional, mínimo 8 caracteres)</label>
+                  <input
+                    id="edit-u-pass"
+                    type="password"
+                    minLength={8}
+                    placeholder="Deixe em branco para manter a atual"
+                    value={editingUser.password}
+                    onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button type="submit" className="btn btn-primary">Salvar alterações</button>
+                  <button type="button" className="btn btn-outline" onClick={() => setEditingUser(null)}>Cancelar</button>
+                </div>
+              </form>
+            )}
           </section>
         </div>
       )}
@@ -475,6 +710,10 @@ export function AdminPage() {
               <div className="form-field">
                 <label htmlFor="c-num">Número do guichê</label>
                 <input id="c-num" type="number" min={1} required value={newCounterNumber} onChange={(e) => setNewCounterNumber(e.target.value)} />
+              </div>
+              <div className="form-field">
+                <label htmlFor="c-name">Nome exibido (opcional)</label>
+                <input id="c-name" placeholder="Ex.: Guichê 5 - Prioritário" value={newCounterName} onChange={(e) => setNewCounterName(e.target.value)} />
               </div>
               <button type="submit" className="btn btn-primary">
                 <Plus size={16} /> Adicionar guichê
@@ -490,7 +729,7 @@ export function AdminPage() {
                   <tr>
                     <th>Guichê</th>
                     <th>Situação</th>
-                    <th>Ação</th>
+                    <th>Ações</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -498,7 +737,14 @@ export function AdminPage() {
                     <tr key={c.id}>
                       <td>{c.name}</td>
                       <td>{c.active ? 'Ativo' : 'Inativo'}</td>
-                      <td>
+                      <td style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => setEditingCounter({ id: c.id, name: c.name })}
+                        >
+                          <Edit3 size={14} /> Renomear
+                        </button>
                         <button type="button" className="btn btn-outline" onClick={() => handleToggleCounter(c)}>
                           {c.active ? 'Desativar' : 'Ativar'}
                         </button>
@@ -508,13 +754,43 @@ export function AdminPage() {
                 </tbody>
               </table>
             </div>
+
+            {editingCounter && (
+              <form onSubmit={handleSaveEditCounter} style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
+                <div className="form-field">
+                  <label htmlFor="edit-c-name">Nome do guichê</label>
+                  <input
+                    id="edit-c-name"
+                    required
+                    value={editingCounter.name}
+                    onChange={(e) => setEditingCounter({ ...editingCounter, name: e.target.value })}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button type="submit" className="btn btn-primary">Salvar nome</button>
+                  <button type="button" className="btn btn-outline" onClick={() => setEditingCounter(null)}>Cancelar</button>
+                </div>
+              </form>
+            )}
           </section>
         </div>
       )}
 
       {tab === 'audit' && (
         <section className="card">
-          <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Histórico de Auditoria do Sistema</h2>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+            <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Histórico de Auditoria do Sistema</h2>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+              <select value={auditPeriod} onChange={(e) => setAuditPeriod(e.target.value)} aria-label="Filtro de período da auditoria">
+                <option value="all">Últimos 100 registros</option>
+                <option value="daily">Dia ({date})</option>
+                <option value="monthly">Mês ({month})</option>
+              </select>
+              <button type="button" className="btn btn-outline" onClick={fetchAuditLogs}>
+                Atualizar
+              </button>
+            </div>
+          </div>
           <div className="table-wrap">
             <table>
               <thead>
@@ -524,6 +800,7 @@ export function AdminPage() {
                   <th>Perfil</th>
                   <th>Ação</th>
                   <th>Entidade</th>
+                  <th>Detalhes</th>
                 </tr>
               </thead>
               <tbody>
@@ -534,6 +811,9 @@ export function AdminPage() {
                     <td>{log.actor_role}</td>
                     <td className="mono">{log.action}</td>
                     <td>{log.entity_type} {log.entity_id ? `#${log.entity_id}` : ''}</td>
+                    <td className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      {log.details ? (typeof log.details === 'string' ? log.details : JSON.stringify(log.details)) : '—'}
+                    </td>
                   </tr>
                 ))}
               </tbody>

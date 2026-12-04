@@ -216,7 +216,7 @@ class MySQLRepository {
     });
   }
 
-  async callNextTicket({ attendantId, counterId, now = new Date() }) {
+  async callNextTicket({ attendantId, counterId, now = new Date(), dateKey = null }) {
     return withTransaction(async (conn) => {
       const [counterRows] = await conn.query('SELECT * FROM counters WHERE id = ? FOR UPDATE', [counterId]);
       const counter = counterRows[0];
@@ -255,13 +255,17 @@ class MySQLRepository {
 
       let chosen = null;
       for (const candidateType of priorityOrder) {
+        const dateFilterSql = dateKey ? ' AND date_key = ?' : '';
+        const queryParams = dateKey
+          ? [TICKET_STATES.AGUARDANDO, candidateType, dateKey]
+          : [TICKET_STATES.AGUARDANDO, candidateType];
         const [found] = await conn.query(
           `SELECT * FROM tickets
-           WHERE status = ? AND type = ?
+           WHERE status = ? AND type = ?${dateFilterSql}
            ORDER BY issued_at ASC, id ASC
            LIMIT 1
            FOR UPDATE SKIP LOCKED`,
-          [TICKET_STATES.AGUARDANDO, candidateType]
+          queryParams
         );
         if (found.length > 0) {
           chosen = found[0];
@@ -360,38 +364,50 @@ class MySQLRepository {
     });
   }
 
-  async discardPendingTickets({ now = new Date(), userId = null }) {
+  async discardPendingTickets({
+    now = new Date(),
+    userId = null,
+    beforeDateKey = null,
+    reason = 'Descarte automático ao encerrar expediente (17h)',
+  }) {
     return withTransaction(async (conn) => {
+      const dateFilterSql = beforeDateKey ? ' AND date_key < ?' : '';
+      const queryParams = beforeDateKey
+        ? [TICKET_STATES.AGUARDANDO, beforeDateKey]
+        : [TICKET_STATES.AGUARDANDO];
+
       const [pending] = await conn.query(
-        'SELECT id, status FROM tickets WHERE status = ? FOR UPDATE',
-        [TICKET_STATES.AGUARDANDO]
+        `SELECT id, status FROM tickets WHERE status = ?${dateFilterSql} FOR UPDATE`,
+        queryParams
       );
       if (pending.length === 0) {
         return 0;
       }
-      await conn.query('UPDATE tickets SET status = ? WHERE status = ?', [
+      await conn.query(`UPDATE tickets SET status = ? WHERE status = ?${dateFilterSql}`, [
         TICKET_STATES.DESCARTADA,
-        TICKET_STATES.AGUARDANDO,
+        ...queryParams,
       ]);
 
       for (const item of pending) {
         await conn.query(
           `INSERT INTO ticket_state_history (ticket_id, from_status, to_status, changed_by_user_id, reason, changed_at)
-           VALUES (?, ?, ?, ?, 'Descarte automático ao encerrar expediente (17h)', ?)`,
-          [item.id, item.status, TICKET_STATES.DESCARTADA, userId, now]
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [item.id, item.status, TICKET_STATES.DESCARTADA, userId, reason, now]
         );
       }
       return pending.length;
     });
   }
 
-  async getQueueSummary() {
+  async getQueueSummary({ dateKey = null } = {}) {
+    const dateFilterSql = dateKey ? ' AND date_key = ?' : '';
+    const params = dateKey ? [TICKET_STATES.AGUARDANDO, dateKey] : [TICKET_STATES.AGUARDANDO];
     const [rows] = await getPool().query(
       `SELECT type, COUNT(*) AS count
        FROM tickets
-       WHERE status = ?
+       WHERE status = ?${dateFilterSql}
        GROUP BY type`,
-      [TICKET_STATES.AGUARDANDO]
+      params
     );
     const counts = { SP: 0, SE: 0, SG: 0 };
     for (const row of rows) {
@@ -414,7 +430,9 @@ class MySQLRepository {
     return rows[0] || null;
   }
 
-  async getRecentCalls(limit = 5) {
+  async getRecentCalls(limit = 5, { dateKey = null } = {}) {
+    const dateFilterSql = dateKey ? ' AND t.date_key = ?' : '';
+    const params = dateKey ? [dateKey, limit] : [limit];
     const [rows] = await getPool().query(
       `SELECT t.id, t.code, t.type, t.status, t.call_count, t.counter_id,
               c.number AS counter_number, c.name AS counter_name,
@@ -422,10 +440,10 @@ class MySQLRepository {
               COALESCE(t.second_called_at, t.first_called_at) AS last_called_at
        FROM tickets t
        LEFT JOIN counters c ON c.id = t.counter_id
-       WHERE t.first_called_at IS NOT NULL
+       WHERE t.first_called_at IS NOT NULL${dateFilterSql}
        ORDER BY COALESCE(t.second_called_at, t.first_called_at) DESC, t.id DESC
        LIMIT ?`,
-      [limit]
+      params
     );
     return rows;
   }

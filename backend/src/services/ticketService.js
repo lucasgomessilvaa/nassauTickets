@@ -1,6 +1,6 @@
 const config = require('../config/env');
 const { AppError } = require('../utils/errors');
-const { isWithinOperatingHours } = require('../utils/time');
+const { getZonedParts, isWithinOperatingHours } = require('../utils/time');
 const { TICKET_STATES, TICKET_TYPES, assertTransition } = require('./stateMachine');
 
 class TicketService {
@@ -9,6 +9,10 @@ class TicketService {
     this.wsHub = wsHub;
     this.nowFn = nowFn;
     this.scheduleConfig = scheduleConfig;
+  }
+
+  getCurrentDateKey() {
+    return getZonedParts(this.nowFn(), this.scheduleConfig.timezone).dateKey;
   }
 
   broadcast(event, payload) {
@@ -53,7 +57,8 @@ class TicketService {
       now,
     });
 
-    const queue = await this.repo.getQueueSummary();
+    const dateKey = this.getCurrentDateKey();
+    const queue = await this.repo.getQueueSummary({ dateKey });
     this.broadcast('queue:update', { queue });
 
     return {
@@ -73,7 +78,8 @@ class TicketService {
     }
 
     const now = this.nowFn();
-    const called = await this.repo.callNextTicket({ attendantId, counterId, now });
+    const dateKey = this.getCurrentDateKey();
+    const called = await this.repo.callNextTicket({ attendantId, counterId, now, dateKey });
     if (!called) {
       return null;
     }
@@ -90,7 +96,7 @@ class TicketService {
     });
 
     const panel = await this.getPanelSnapshot();
-    const queue = await this.repo.getQueueSummary();
+    const queue = await this.repo.getQueueSummary({ dateKey });
     this.broadcast('ticket:called', {
       ticket: called,
       isLastCall: false,
@@ -195,7 +201,7 @@ class TicketService {
     });
 
     const panel = await this.getPanelSnapshot();
-    const queue = await this.repo.getQueueSummary();
+    const queue = await this.repo.getQueueSummary({ dateKey: this.getCurrentDateKey() });
     this.broadcast('panel:update', { panel, queue });
 
     return updated;
@@ -227,7 +233,7 @@ class TicketService {
     });
 
     const panel = await this.getPanelSnapshot();
-    const queue = await this.repo.getQueueSummary();
+    const queue = await this.repo.getQueueSummary({ dateKey: this.getCurrentDateKey() });
     this.broadcast('panel:update', { panel, queue });
 
     return updated;
@@ -248,14 +254,38 @@ class TicketService {
       now,
     });
 
-    const queue = await this.repo.getQueueSummary();
+    const queue = await this.repo.getQueueSummary({ dateKey: this.getCurrentDateKey() });
     this.broadcast('queue:update', { queue, endOfDayClosed: true });
 
     return { discardedCount };
   }
 
+  async discardStaleQueueOnStartup() {
+    const now = this.nowFn();
+    const currentDateKey = this.getCurrentDateKey();
+    const discardedCount = await this.repo.discardPendingTickets({
+      now,
+      userId: null,
+      beforeDateKey: currentDateKey,
+      reason: 'Descarte automático de fila remanescente de dia anterior',
+    });
+    if (discardedCount > 0) {
+      await this.repo.createAuditLog({
+        actorUserId: null,
+        actorRole: 'SYSTEM',
+        action: 'STALE_QUEUE_DISCARDED',
+        entityType: 'queue',
+        entityId: currentDateKey,
+        details: { discardedCount },
+        now,
+      });
+    }
+    return { discardedCount };
+  }
+
   async getPanelSnapshot() {
-    const recentCalls = await this.repo.getRecentCalls(5);
+    const dateKey = this.getCurrentDateKey();
+    const recentCalls = await this.repo.getRecentCalls(5, { dateKey });
     const currentCall = recentCalls[0] || null;
     const previousCalls = recentCalls.slice(1, 5);
     return {
@@ -268,10 +298,11 @@ class TicketService {
   }
 
   async getAttendantWorkspace(attendantId) {
+    const dateKey = this.getCurrentDateKey();
     const [activeTicket, queue, recentCalls, counters] = await Promise.all([
       this.repo.getActiveTicketForAttendant(attendantId),
-      this.repo.getQueueSummary(),
-      this.repo.getRecentCalls(5),
+      this.repo.getQueueSummary({ dateKey }),
+      this.repo.getRecentCalls(5, { dateKey }),
       this.repo.listCounters(),
     ]);
 

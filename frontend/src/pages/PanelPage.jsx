@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX, WifiOff } from 'lucide-react';
+import { Clock, Volume2, VolumeX, WifiOff } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { announceTicketCall } from '../utils/speech';
-import { formatTime, shortTicketCode, TICKET_TYPE_META } from '../utils/formatters';
+import { STATUS_LABELS, formatTime, shortTicketCode, TICKET_TYPE_META } from '../utils/formatters';
 import { TicketBadge } from '../components/TicketBadge';
 
-export function PanelPage({ lastWsMessage, wsStatus }) {
+export function PanelPage({ subscribeWs, wsStatus }) {
   const [panel, setPanel] = useState(null);
   const [clock, setClock] = useState(() => new Date());
   const [audioEnabled, setAudioEnabled] = useState(false);
@@ -13,57 +13,93 @@ export function PanelPage({ lastWsMessage, wsStatus }) {
   const [pulseKey, setPulseKey] = useState(0);
   const [error, setError] = useState('');
   const audioRef = useRef(audioEnabled);
-  audioRef.current = audioEnabled;
+  const lastAnnouncedKeyRef = useRef('');
+
+  useEffect(() => {
+    audioRef.current = audioEnabled;
+  }, [audioEnabled]);
+
+  const triggerAudioIfNew = useCallback((ticket, lastCallFlag) => {
+    if (!ticket) return;
+    const key = `${ticket.id}:${ticket.call_count || 1}`;
+    if (key === lastAnnouncedKeyRef.current) return;
+    lastAnnouncedKeyRef.current = key;
+    if (audioRef.current) {
+      announceTicketCall(ticket, { isLastCall: lastCallFlag });
+    }
+  }, []);
 
   const loadPanel = useCallback(async () => {
     try {
       const data = await apiRequest('/panel');
       setPanel(data);
       setError('');
+      if (data?.currentCall) {
+        const lastCallFlag = data.currentCall.status === 'CHAMADA_NOVAMENTE';
+        setIsLastCall(lastCallFlag);
+        triggerAudioIfNew(data.currentCall, lastCallFlag);
+      }
     } catch (err) {
       setError(err.message);
     }
-  }, []);
+  }, [triggerAudioIfNew]);
 
   useEffect(() => {
-    loadPanel();
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) return loadPanel();
+      return undefined;
+    });
     const clockTimer = setInterval(() => setClock(new Date()), 1000);
     // Fallback de polling caso WebSocket oscile
     const pollTimer = setInterval(loadPanel, 15000);
     return () => {
+      cancelled = true;
       clearInterval(clockTimer);
       clearInterval(pollTimer);
     };
   }, [loadPanel]);
 
   useEffect(() => {
-    if (!lastWsMessage) return;
-    const { event, payload } = lastWsMessage;
-    if (event === 'ticket:called' && payload?.panel) {
-      setPanel(payload.panel);
-      setIsLastCall(Boolean(payload.isLastCall));
-      setPulseKey((k) => k + 1);
-      setError('');
-      if (audioRef.current && payload.ticket) {
-        announceTicketCall(payload.ticket, { isLastCall: Boolean(payload.isLastCall) });
+    if (!subscribeWs) return undefined;
+    return subscribeWs((message) => {
+      const { event, payload } = message || {};
+      if (event === 'ticket:called' && payload?.panel) {
+        const lastCallFlag = Boolean(payload.isLastCall || payload.ticket?.status === 'CHAMADA_NOVAMENTE');
+        setPanel(payload.panel);
+        setIsLastCall(lastCallFlag);
+        setPulseKey((k) => k + 1);
+        setError('');
+        if (payload.ticket) {
+          triggerAudioIfNew(payload.ticket, lastCallFlag);
+        }
+      } else if (event === 'panel:update' && payload?.panel) {
+        setPanel(payload.panel);
+        setError('');
       }
-    } else if (event === 'panel:update' && payload?.panel) {
-      setPanel(payload.panel);
-      setError('');
-    }
-  }, [lastWsMessage]);
+    });
+  }, [subscribeWs, triggerAudioIfNew]);
 
   const current = panel?.currentCall;
   const recentCalls = panel?.recentCalls || [];
+  const effectiveLastCall = Boolean(isLastCall || current?.status === 'CHAMADA_NOVAMENTE');
 
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
         <div>
           <h1 style={{ margin: 0, color: 'var(--navy)' }}>Painel de Chamadas</h1>
-          <span className="mono" style={{ color: 'var(--text-muted)', fontSize: '1.05rem' }}>
-            {clock.toLocaleTimeString('pt-BR')}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <span className="mono" style={{ color: 'var(--text-muted)', fontSize: '1.05rem' }}>
+              {clock.toLocaleTimeString('pt-BR')}
+            </span>
+            {panel?.operatingHours && (
+              <span className={`badge ${panel.operatingHours.open ? 'SG' : 'SP'}`}>
+                <Clock size={13} />
+                {panel.operatingHours.open ? 'Expediente aberto (07h–17h)' : 'Fora do expediente (07h–17h)'}
+              </span>
+            )}
+          </div>
         </div>
 
         <button
@@ -73,7 +109,7 @@ export function PanelPage({ lastWsMessage, wsStatus }) {
             const next = !audioEnabled;
             setAudioEnabled(next);
             if (next && current) {
-              announceTicketCall(current, { isLastCall });
+              announceTicketCall(current, { isLastCall: effectiveLastCall });
             }
           }}
         >
@@ -97,9 +133,14 @@ export function PanelPage({ lastWsMessage, wsStatus }) {
             <>
               <div style={{ display: 'flex', justifyContent: 'center', gap: '0.6rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
                 <TicketBadge type={current.type} />
-                {(isLastCall || current.status === 'CHAMADA_NOVAMENTE') && (
+                {effectiveLastCall && (
                   <span className="badge" style={{ background: '#f59e0b', color: '#111827' }}>
                     ÚLTIMA CHAMADA
+                  </span>
+                )}
+                {current.status && current.status !== 'CHAMADA' && current.status !== 'CHAMADA_NOVAMENTE' && (
+                  <span className="badge" style={{ background: 'rgba(255,255,255,0.16)', color: '#e2e8f0' }}>
+                    {STATUS_LABELS[current.status] || current.status}
                   </span>
                 )}
               </div>

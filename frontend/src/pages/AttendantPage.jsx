@@ -11,14 +11,14 @@ import {
   shortTicketCode,
 } from '../utils/formatters';
 
-export function AttendantPage({ lastWsMessage }) {
+export function AttendantPage({ subscribeWs }) {
   const { token, user } = useAuth();
   const [workspace, setWorkspace] = useState(null);
   const [selectedCounterId, setSelectedCounterId] = useState(() => localStorage.getItem('nassau_counter_id') || '');
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState('');
   const [feedback, setFeedback] = useState({ type: '', message: '' });
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadWorkspace = useCallback(async () => {
     try {
@@ -26,43 +26,59 @@ export function AttendantPage({ lastWsMessage }) {
       setWorkspace(data);
       if (data.activeTicket?.counter_id) {
         setSelectedCounterId(String(data.activeTicket.counter_id));
-      } else if (!selectedCounterId && data.counters?.length > 0) {
-        const firstId = String(data.counters[0].id);
-        setSelectedCounterId(firstId);
-        localStorage.setItem('nassau_counter_id', firstId);
+      } else if (data.counters?.length > 0) {
+        setSelectedCounterId((prev) => {
+          if (prev && data.counters.some((c) => String(c.id) === prev)) {
+            return prev;
+          }
+          const firstId = String(data.counters[0].id);
+          localStorage.setItem('nassau_counter_id', firstId);
+          return firstId;
+        });
       }
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
     } finally {
       setLoading(false);
     }
-  }, [token, selectedCounterId]);
+  }, [token]);
 
   useEffect(() => {
-    loadWorkspace();
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) return loadWorkspace();
+      return undefined;
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadWorkspace]);
 
   useEffect(() => {
-    if (lastWsMessage && ['queue:update', 'ticket:called', 'panel:update'].includes(lastWsMessage.event)) {
-      loadWorkspace();
-    }
-  }, [lastWsMessage, loadWorkspace]);
+    if (!subscribeWs) return undefined;
+    return subscribeWs((message) => {
+      if (message && ['queue:update', 'ticket:called', 'panel:update'].includes(message.event)) {
+        loadWorkspace();
+      }
+    });
+  }, [subscribeWs, loadWorkspace]);
 
   const activeTicket = workspace?.activeTicket || null;
 
   useEffect(() => {
     if (activeTicket?.status !== 'EM_ATENDIMENTO' || !activeTicket?.service_started_at) {
-      setElapsedSeconds(0);
       return undefined;
     }
-    const updateTimer = () => {
-      const diff = Math.floor((Date.now() - new Date(activeTicket.service_started_at).getTime()) / 1000);
-      setElapsedSeconds(Math.max(0, diff));
-    };
-    updateTimer();
-    const timer = setInterval(updateTimer, 1000);
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
     return () => clearInterval(timer);
   }, [activeTicket?.status, activeTicket?.service_started_at]);
+
+  const elapsedSeconds =
+    activeTicket?.status === 'EM_ATENDIMENTO' && activeTicket?.service_started_at
+      ? Math.max(0, Math.floor((nowMs - new Date(activeTicket.service_started_at).getTime()) / 1000))
+      : 0;
 
   async function runAction(actionName, endpoint, body) {
     setBusyAction(actionName);
@@ -92,6 +108,7 @@ export function AttendantPage({ lastWsMessage }) {
   const queue = workspace?.queue || { SP: 0, SE: 0, SG: 0 };
   const counters = workspace?.counters || [];
   const recentCalls = workspace?.recentCalls || [];
+  const isOutsideHours = workspace?.operatingHours && workspace.operatingHours.open === false;
 
   return (
     <div>
@@ -108,6 +125,13 @@ export function AttendantPage({ lastWsMessage }) {
           Atualizar
         </button>
       </div>
+
+      {isOutsideHours && (
+        <StatusBanner
+          type="warn"
+          message={`Fora do expediente (${workspace.operatingHours.startHour ?? 7}h às ${workspace.operatingHours.endHour ?? 17}h): novas chamadas bloqueadas. Você ainda pode concluir atendimentos já iniciados.`}
+        />
+      )}
 
       <StatusBanner type={feedback.type || 'error'} message={feedback.message} />
 
@@ -168,7 +192,7 @@ export function AttendantPage({ lastWsMessage }) {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!selectedCounterId || Boolean(busyAction)}
+                disabled={!selectedCounterId || Boolean(busyAction) || Boolean(isOutsideHours)}
                 onClick={() =>
                   runAction('call-next', '/tickets/call-next', { counterId: Number(selectedCounterId) })
                 }

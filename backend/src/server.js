@@ -46,6 +46,16 @@ function startServer() {
 
   server.listen(config.port, () => {
     console.log(`[nassauTickets] Backend rodando na porta ${config.port}`);
+    ticketService
+      .discardStaleQueueOnStartup()
+      .then((res) => {
+        if (res.discardedCount > 0) {
+          console.log(`[expediente] ${res.discardedCount} senha(s) residual(is) de dia anterior descartada(s).`);
+        }
+      })
+      .catch((err) => {
+        console.warn('[expediente] Não foi possível verificar fila residual na inicialização:', err.message);
+      });
   });
 
   async function shutdown() {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { TICKET_TYPE_META } from '../utils/formatters';
@@ -10,7 +10,22 @@ const ORDERED_TYPES = ['SP', 'SG', 'SE'];
 export function TotemPage() {
   const [loadingType, setLoadingType] = useState(null);
   const [issuedData, setIssuedData] = useState(null);
+  const [operatingHours, setOperatingHours] = useState(null);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest('/health')
+      .then((data) => {
+        if (!cancelled) setOperatingHours(data.operatingHours || null);
+      })
+      .catch(() => {
+        // Mantém botões operacionais; erro detalhado será exibido ao tentar emitir
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleIssue(type) {
     setLoadingType(type);
@@ -32,6 +47,8 @@ export function TotemPage() {
     return <ReceiptModal issuedData={issuedData} onReset={() => setIssuedData(null)} />;
   }
 
+  const isClosed = operatingHours && operatingHours.open === false;
+
   return (
     <div style={{ maxWidth: 680, margin: '0 auto' }}>
       <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
@@ -40,6 +57,13 @@ export function TotemPage() {
           Toque no tipo de atendimento desejado. Atendimento diário das 07h às 17h.
         </p>
       </div>
+
+      {isClosed && (
+        <StatusBanner
+          type="warn"
+          message={`Emissão indisponível fora do horário de expediente (${operatingHours.startHour ?? 7}h às ${operatingHours.endHour ?? 17}h).`}
+        />
+      )}
 
       <StatusBanner type="error" message={error} />
 
@@ -51,7 +75,7 @@ export function TotemPage() {
             <button
               key={code}
               type="button"
-              disabled={Boolean(loadingType)}
+              disabled={Boolean(loadingType) || Boolean(isClosed)}
               onClick={() => handleIssue(code)}
               className={`totem-btn ${code.toLowerCase()}`}
               aria-label={`Emitir ${item.label}`}

@@ -1,17 +1,9 @@
 const { z } = require('zod');
-const { AppError } = require('../utils/errors');
+const { parsePositiveId } = require('../utils/errors');
 
 const callNextSchema = z.object({
   counterId: z.coerce.number().int().positive(),
 });
-
-function parsePositiveId(rawId) {
-  const id = Number(rawId);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new AppError(400, 'INVALID_ID', 'Identificador numérico inválido.');
-  }
-  return id;
-}
 
 function createAttendantController({ ticketService }) {
   return {

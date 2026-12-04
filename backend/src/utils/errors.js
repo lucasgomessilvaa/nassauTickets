@@ -8,4 +8,12 @@ class AppError extends Error {
   }
 }
 
-module.exports = { AppError };
+function parsePositiveId(rawId) {
+  const id = Number(rawId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AppError(400, 'INVALID_ID', 'Identificador numérico inválido.');
+  }
+  return id;
+}
+
+module.exports = { AppError, parsePositiveId };

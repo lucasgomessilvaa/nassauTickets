@@ -18,6 +18,7 @@ class InMemoryRepository {
     this.auditLogs = [];
     this._nextTicketId = 1;
     this._nextUserId = 1;
+    this._nextCounterId = 4;
     this._lockChain = Promise.resolve();
   }
 
@@ -45,7 +46,7 @@ class InMemoryRepository {
   }
 
   async listUsers() {
-    return [...this.users];
+    return this.users.map(({ password_hash, ...rest }) => ({ ...rest }));
   }
 
   async createUser({ name, username, passwordHash, role }) {
@@ -63,14 +64,75 @@ class InMemoryRepository {
         password_hash: passwordHash,
         role,
         active: true,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
       };
       this.users.push(user);
-      return user;
+      const { password_hash, ...safe } = user;
+      return { ...safe };
+    });
+  }
+
+  async updateUser(id, { name, active, role, passwordHash }) {
+    return this._withLock(async () => {
+      const user = this.users.find((u) => u.id === id);
+      if (!user) {
+        throw new AppError(404, 'USER_NOT_FOUND', 'Usuário não encontrado.');
+      }
+      const nextRole = role ?? user.role;
+      const nextActive = active !== undefined ? Boolean(active) : user.active;
+      if (
+        nextRole === 'MANAGER' &&
+        nextActive &&
+        this.users.some((u) => u.role === 'MANAGER' && u.active && u.id !== id)
+      ) {
+        throw new AppError(409, 'SINGLE_MANAGER_LIMIT', 'O sistema permite apenas um usuário gestor ativo por vez.');
+      }
+      if (name !== undefined) user.name = name;
+      if (role !== undefined) user.role = nextRole;
+      if (active !== undefined) user.active = nextActive;
+      if (passwordHash !== undefined) user.password_hash = passwordHash;
+      user.updated_at = new Date().toISOString();
+      const { password_hash, ...safe } = user;
+      return { ...safe };
     });
   }
 
   async listCounters() {
-    return [...this.counters];
+    return [...this.counters].sort((a, b) => a.number - b.number);
+  }
+
+  async findCounterById(id) {
+    const found = this.counters.find((c) => c.id === id);
+    return found ? { ...found } : null;
+  }
+
+  async createCounter({ number, name }) {
+    return this._withLock(async () => {
+      if (this.counters.some((c) => c.number === number)) {
+        throw new AppError(409, 'COUNTER_EXISTS', `O Guichê ${number} já está cadastrado.`);
+      }
+      const counter = {
+        id: this._nextCounterId++,
+        number,
+        name: name || `Guichê ${number}`,
+        active: true,
+      };
+      this.counters.push(counter);
+      return { ...counter };
+    });
+  }
+
+  async updateCounter(id, { name, active }) {
+    return this._withLock(async () => {
+      const counter = this.counters.find((c) => c.id === id);
+      if (!counter) {
+        throw new AppError(404, 'COUNTER_NOT_FOUND', 'Guichê não encontrado.');
+      }
+      if (name !== undefined) counter.name = name;
+      if (active !== undefined) counter.active = Boolean(active);
+      return { ...counter };
+    });
   }
 
   async issueTicket({ type, now = new Date(), timeZone }) {
@@ -114,7 +176,7 @@ class InMemoryRepository {
     });
   }
 
-  async callNextTicket({ attendantId, counterId, now = new Date() }) {
+  async callNextTicket({ attendantId, counterId, now = new Date(), dateKey = null }) {
     return this._withLock(async () => {
       // Simula latência assíncrona para testar corrida real entre promessas concorrentes
       await new Promise((r) => setTimeout(r, 5));
@@ -135,7 +197,10 @@ class InMemoryRepository {
       let chosen = null;
       for (const candidateType of priorityOrder) {
         const found = this.tickets.find(
-          (t) => t.status === TICKET_STATES.AGUARDANDO && t.type === candidateType
+          (t) =>
+            t.status === TICKET_STATES.AGUARDANDO &&
+            t.type === candidateType &&
+            (!dateKey || t.date_key === dateKey)
         );
         if (found) {
           chosen = found;
@@ -201,11 +266,11 @@ class InMemoryRepository {
     });
   }
 
-  async discardPendingTickets({ now = new Date() }) {
+  async discardPendingTickets({ now = new Date(), beforeDateKey = null }) {
     return this._withLock(async () => {
       let count = 0;
       for (const t of this.tickets) {
-        if (t.status === TICKET_STATES.AGUARDANDO) {
+        if (t.status === TICKET_STATES.AGUARDANDO && (!beforeDateKey || t.date_key < beforeDateKey)) {
           t.status = TICKET_STATES.DESCARTADA;
           this.history.push({
             ticket_id: t.id,
@@ -220,18 +285,31 @@ class InMemoryRepository {
     });
   }
 
-  async getQueueSummary() {
+  async getQueueSummary({ dateKey = null } = {}) {
     const counts = { SP: 0, SE: 0, SG: 0 };
     for (const t of this.tickets) {
-      if (t.status === TICKET_STATES.AGUARDANDO) counts[t.type] += 1;
+      if (t.status === TICKET_STATES.AGUARDANDO && (!dateKey || t.date_key === dateKey)) {
+        counts[t.type] += 1;
+      }
     }
     return counts;
   }
 
-  async getRecentCalls(limit = 5) {
+  async getActiveTicketForAttendant(attendantId) {
+    const found = [...this.tickets]
+      .reverse()
+      .find((t) => t.attendant_id === attendantId && ACTIVE_TICKET_STATES.includes(t.status));
+    return found ? { ...found } : null;
+  }
+
+  async getRecentCalls(limit = 5, { dateKey = null } = {}) {
     return this.tickets
-      .filter((t) => t.first_called_at !== null)
-      .sort((a, b) => b.id - a.id)
+      .filter((t) => t.first_called_at !== null && (!dateKey || t.date_key === dateKey))
+      .sort((a, b) => {
+        const ta = new Date(a.second_called_at || a.first_called_at).getTime();
+        const tb = new Date(b.second_called_at || b.first_called_at).getTime();
+        return tb - ta || b.id - a.id;
+      })
       .slice(0, limit);
   }
 
@@ -245,11 +323,31 @@ class InMemoryRepository {
   }
 
   async createAuditLog(entry) {
-    this.auditLogs.push({ id: this.auditLogs.length + 1, ...entry });
+    const actor = entry.actorUserId ? this.users.find((u) => u.id === entry.actorUserId) : null;
+    this.auditLogs.push({
+      id: this.auditLogs.length + 1,
+      created_at: entry.now || new Date(),
+      actor_user_id: entry.actorUserId ?? null,
+      actor_role: entry.actorRole || 'SYSTEM',
+      actor_name: actor ? actor.name : null,
+      actor_username: actor ? actor.username : null,
+      action: entry.action,
+      entity_type: entry.entityType,
+      entity_id: entry.entityId ? String(entry.entityId) : null,
+      details: entry.details || null,
+      ip_address: entry.ipAddress || null,
+    });
   }
 
-  async listAuditLogs({ limit = 100 }) {
-    return [...this.auditLogs].reverse().slice(0, limit);
+  async listAuditLogs({ limit = 100, startDate = null, endDate = null } = {}) {
+    return [...this.auditLogs]
+      .filter((entry) => {
+        if (!startDate || !endDate) return true;
+        const dt = new Date(entry.created_at);
+        return dt >= startDate && dt < endDate;
+      })
+      .reverse()
+      .slice(0, limit);
   }
 }
 
