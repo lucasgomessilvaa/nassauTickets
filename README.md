@@ -245,4 +245,4 @@ Execute os passos abaixo com o Backend, MySQL 8 e Frontend rodando:
 
 ## Licença
 
-Este projeto está licenciado sob a [Licença MIT](LICENSE).
+Este projeto está licenciado sob a Licença MIT.
