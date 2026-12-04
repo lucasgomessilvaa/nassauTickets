@@ -12,6 +12,7 @@ async function migrate() {
     port: config.db.port,
     user: config.db.user,
     password: config.db.password,
+    allowPublicKeyRetrieval: config.db.allowPublicKeyRetrieval,
     multipleStatements: true,
   });
 
