@@ -343,3 +343,139 @@ test('Saúde degradada (503), isolamento diário do painel e descarte de fila re
     await harness.stop();
   }
 });
+
+test('Concorrência HTTP de dois atendentes, CRUD de usuários/guichês e bloqueio das 17h', async () => {
+  const harness = createTestHarness({ initialNow: new Date('2026-12-04T19:50:00Z') }); // 16:50 Recife
+  await seedTestUsers(harness.authService);
+  const { baseUrl } = await harness.start();
+
+  try {
+    const mgrLogin = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'gestor', password: 'Password123' }),
+    });
+    const { token: managerToken } = await mgrLogin.json();
+
+    // Cria segundo atendente e redefine senha
+    const createAtt2 = await fetch(`${baseUrl}/admin/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({
+        name: 'Atendente 02',
+        username: 'atendente2',
+        password: 'InitialPass123',
+        role: 'ATTENDANT',
+      }),
+    });
+    assert.equal(createAtt2.status, 201);
+    const { user: att2 } = await createAtt2.json();
+
+    const resetAtt2 = await fetch(`${baseUrl}/admin/users/${att2.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({ password: 'RotatedPass123' }),
+    });
+    assert.equal(resetAtt2.status, 200);
+
+    // Gerenciamento de guichês
+    const createCounter = await fetch(`${baseUrl}/admin/counters`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({ number: 5, name: 'Guichê 5 Especial' }),
+    });
+    assert.equal(createCounter.status, 201);
+    const { counter: createdCounter } = await createCounter.json();
+
+    const dupCounter = await fetch(`${baseUrl}/admin/counters`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({ number: 5 }),
+    });
+    assert.equal(dupCounter.status, 409);
+
+    const renameCounter = await fetch(`${baseUrl}/admin/counters/${createdCounter.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({ name: 'Guichê 5 Atualizado' }),
+    });
+    assert.equal(renameCounter.status, 200);
+
+    // Login dos dois atendentes
+    const [l1, l2] = await Promise.all([
+      fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'atendente1', password: 'Password123' }),
+      }).then((r) => r.json()),
+      fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'atendente2', password: 'RotatedPass123' }),
+      }).then((r) => r.json()),
+    ]);
+
+    // Emite 2 senhas e chama simultaneamente pelos dois atendentes
+    await fetch(`${baseUrl}/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'SP' }),
+    });
+    await fetch(`${baseUrl}/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'SG' }),
+    });
+
+    const [c1Res, c2Res] = await Promise.all([
+      fetch(`${baseUrl}/tickets/call-next`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${l1.token}` },
+        body: JSON.stringify({ counterId: 1 }),
+      }),
+      fetch(`${baseUrl}/tickets/call-next`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${l2.token}` },
+        body: JSON.stringify({ counterId: 2 }),
+      }),
+    ]);
+    assert.equal(c1Res.status, 200);
+    assert.equal(c2Res.status, 200);
+    const { ticket: t1 } = await c1Res.json();
+    const { ticket: t2 } = await c2Res.json();
+    assert.notEqual(t1.code, t2.code);
+
+    // Atendente 1 inicia antes das 17h
+    await fetch(`${baseUrl}/tickets/${t1.id}/start`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${l1.token}` },
+    });
+
+    // Passa das 17h (20:05Z = 17:05 Recife)
+    harness.setNow(new Date('2026-12-04T20:05:00Z'));
+
+    // Novas emissões e novas chamadas são bloqueadas
+    const blockedIssue = await fetch(`${baseUrl}/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'SE' }),
+    });
+    assert.equal(blockedIssue.status, 403);
+
+    const blockedCall = await fetch(`${baseUrl}/tickets/call-next`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({ counterId: 3 }),
+    });
+    assert.equal(blockedCall.status, 403);
+
+    // Atendimento já iniciado pode ser concluído após 17h
+    const finishAfterHours = await fetch(`${baseUrl}/tickets/${t1.id}/finish`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${l1.token}` },
+    });
+    assert.equal(finishAfterHours.status, 200);
+  } finally {
+    await harness.stop();
+  }
+});
