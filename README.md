@@ -1,4 +1,5 @@
 # nassauTickets
+![Banner do nassauTickets](docs/images/banner-nassautickets.png)
 
 Sistema web completo de controle de atendimento e gerenciamento de filas para um **Laboratório de Análises Clínicas**.
 
