@@ -361,4 +361,125 @@ describe('nassauTickets Frontend', () => {
     expect(cells[4].textContent).toBe('');
     expect(cells[5].textContent).toBe('');
   });
+
+  it('PanelPage anuncia em áudio via Web Speech API ao receber evento WebSocket em tempo real', async () => {
+    const user = userEvent.setup();
+    const speakSpy = vi.spyOn(window.speechSynthesis, 'speak');
+    let wsListener = null;
+    const subscribeWs = (fn) => {
+      wsListener = fn;
+      return () => {
+        wsListener = null;
+      };
+    };
+
+    mockFetchRoutes([
+      {
+        match: '/panel',
+        data: { currentCall: null, recentCalls: [], operatingHours: { open: true } },
+      },
+    ]);
+
+    render(<PanelPage subscribeWs={subscribeWs} wsStatus="connected" />);
+    expect(await screen.findByText(/Aguardando chamadas/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Ativar áudio das chamadas/i }));
+    expect(screen.getByText('Áudio ativado')).toBeInTheDocument();
+
+    const calledTicket = {
+      id: 99,
+      code: '261204-SP003',
+      type: 'SP',
+      status: 'CHAMADA_NOVAMENTE',
+      call_count: 2,
+      counter_number: 2,
+      counter_name: 'Guichê 2',
+      last_called_at: '2026-12-04T15:00:00.000Z',
+    };
+
+    wsListener({
+      event: 'ticket:called',
+      payload: {
+        ticket: calledTicket,
+        isLastCall: true,
+        panel: {
+          currentCall: calledTicket,
+          recentCalls: [calledTicket],
+          operatingHours: { open: true },
+        },
+      },
+    });
+
+    expect((await screen.findAllByText('SP003')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('ÚLTIMA CHAMADA')).toBeInTheDocument();
+    expect(speakSpy).toHaveBeenCalledTimes(1);
+    expect(speakSpy.mock.calls[0][0].text).toContain('Última chamada!');
+    expect(speakSpy.mock.calls[0][0].text).toContain('Guichê 2');
+  });
+
+  it('LoginPage autentica usuário e redireciona conforme perfil, e HomePage exibe erro de rede', async () => {
+    const user = userEvent.setup();
+    mockFetchRoutes([
+      {
+        method: 'POST',
+        match: '/auth/login',
+        data: {
+          token: 'jwt-gestor',
+          user: { id: 1, name: 'Gestor', username: 'gestor', role: 'MANAGER' },
+        },
+      },
+      {
+        match: '/admin/reports',
+        data: {
+          period: 'daily',
+          label: '2026-12-04',
+          summary: {
+            totalEmitted: 0,
+            totalAttended: 0,
+            totalNoShow: 0,
+            totalDiscarded: 0,
+            avgServiceMinutes: 0,
+            avgWaitMinutes: 0,
+            attendanceRate: 0,
+            noShowRate: 0,
+            byType: {
+              SP: { emitted: 0, attended: 0, avgServiceMinutes: 0 },
+              SE: { emitted: 0, attended: 0, avgServiceMinutes: 0 },
+              SG: { emitted: 0, attended: 0, avgServiceMinutes: 0 },
+            },
+            attendantPerformance: [],
+            hourlyDistribution: [],
+          },
+          detailed: [],
+          audit: [],
+        },
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/gestor" element={<AdminPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    await user.type(screen.getByLabelText('Usuário'), 'gestor');
+    await user.type(screen.getByLabelText('Senha'), 'SenhaForte123');
+    await user.click(screen.getByRole('button', { name: /Entrar/i }));
+
+    expect(await screen.findByText('Gestão Administrativa')).toBeInTheDocument();
+
+    // Simula falha de comunicação na HomePage
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Sem comunicação com o servidor/i);
+  });
 });
